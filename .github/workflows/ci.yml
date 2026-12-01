@@ -764,5 +764,6 @@ jobs:
          dir
          cd sample-cpp
          mkdir build
+         
          cmake -B build -DCMAKE_PREFIX_PATH="%CD%/../cutter;%CD%/../cutter-deps/qt"
          cmake --build build
