@@ -8,7 +8,7 @@ on:
     tags:
     - v*
     - upload-test*
-    
+
   pull_request:
     branches:
     - dev
@@ -269,7 +269,7 @@ jobs:
           fi
           find ./appdir -executable -type f -exec ldd {} \; | cut -d " " -f 2-3 | sort | uniq
           # find ./appdir -executable -type f -exec ldd {} \; | grep " => /usr" | cut -d " " -f 2-3 | sort | uniq
-          
+
           mv Cutter-*-x86_64.AppImage "$APPIMAGE_FILE"
           echo PACKAGE_NAME=$APPIMAGE_FILE >> $GITHUB_ENV
           echo PACKAGE_PATH=build/$APPIMAGE_FILE >> $GITHUB_ENV
@@ -305,6 +305,129 @@ jobs:
         echo "artifact_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
     outputs:
       artifact_linux: ${{ steps.output_setup.outputs.artifact_name }}
+
+  build-linux-arm64:
+    name: linux-aarch64
+    # GitHub 提供的公共 ARM64 runner（公共仓库免费）
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:24.04
+      options: --privileged
+    steps:
+    - name: set timezone
+      run: |
+        export TZ=UTC
+        ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+        persist-credentials: false
+
+    - name: apt dependencies
+      shell: bash
+      run: |
+        set -e
+        apt-get -y update
+        apt-get -y install --no-install-recommends \
+          build-essential \
+          git \
+          cmake \
+          ninja-build \
+          pkg-config \
+          wget \
+          file \
+          python3 \
+          python3-pip \
+          meson \
+          libgraphviz-dev \
+          mesa-common-dev \
+          libgl1-mesa-dev \
+          libxkbcommon-dev \
+          libxkbcommon-x11-dev \
+          libxcb1-dev \
+          libxcb-*-dev \
+          libegl1 \
+          libsm6 \
+          libwayland-dev \
+          libfuse2 \
+          libpcre2-dev \
+          qt6-base-dev \
+          qt6-tools-dev \
+          qt6-tools-dev-tools \
+          qt6-5compat-dev \
+          libqt6svg6-dev \
+          qt6-l10n-tools \
+          libclang-dev \
+          llvm
+
+    - name: Prepare package id
+      shell: bash
+      run: |
+        if [ "${{ startsWith(github.event.ref, 'refs/tags')}}" = "true" ]; then
+          PACKAGE_ID="${{ github.event.ref }}"
+        else
+          PACKAGE_ID="git-`date "+%Y-%m-%d"`-${{ format('{0}', github.sha) }}"
+        fi
+        PACKAGE_ID=${PACKAGE_ID##refs/tags/}
+        echo PACKAGE_ID=$PACKAGE_ID >> $GITHUB_ENV
+
+    - name: cmake and build
+      shell: bash
+      run: |
+        set -e
+        export LANG="C.UTF-8"
+        export LC_ALL="C.UTF-8"
+        mkdir build
+        cd build
+        cmake \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCUTTER_QT=6 \
+          -DCUTTER_USE_BUNDLED_RIZIN=ON \
+          -DCUTTER_ENABLE_PYTHON=ON \
+          -DCUTTER_ENABLE_PYTHON_BINDINGS=ON \
+          -DCUTTER_ENABLE_GRAPHVIZ=ON \
+          -DCUTTER_ENABLE_KSYNTAXHIGHLIGHTING=OFF \
+          -DCUTTER_ENABLE_SIGDB=ON \
+          -DCUTTER_ENABLE_PACKAGING=ON \
+          -DCUTTER_ENABLE_DEPENDENCY_DOWNLOADS=ON \
+          -DCUTTER_PACKAGE_RZ_GHIDRA=ON \
+          -DCUTTER_PACKAGE_JSDEC=ON \
+          -DCUTTER_PACKAGE_RZ_LIBSWIFT=ON \
+          -DCUTTER_PACKAGE_RZ_LIBYARA=ON \
+          -DCUTTER_PACKAGE_RZ_SILHOUETTE=ON \
+          -DCMAKE_INSTALL_PREFIX=appdir/usr \
+          -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
+          ..
+        ninja
+        ninja install
+
+    - name: Package tarball
+      shell: bash
+      run: |
+        set -e
+        cd build
+        tar czf "Cutter-${PACKAGE_ID}-Linux-aarch64.tar.gz" -C appdir/usr .
+        echo PACKAGE_NAME=Cutter-${PACKAGE_ID}-Linux-aarch64.tar.gz >> $GITHUB_ENV
+        echo PACKAGE_PATH=build/Cutter-${PACKAGE_ID}-Linux-aarch64.tar.gz >> $GITHUB_ENV
+        echo UPLOAD_ASSET_TYPE=application/gzip >> $GITHUB_ENV
+
+    - uses: actions/upload-artifact@v7
+      if: env.PACKAGE_NAME != null
+      with:
+        name: ${{ env.PACKAGE_NAME }}
+        path: ${{ env.PACKAGE_PATH }}
+
+    - name: Upload release assets
+      if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags') && env.PACKAGE_NAME != null
+      uses: softprops/action-gh-release@v3
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        files: ${{ env.PACKAGE_PATH }}
+        draft: true
+
   build-linux-old:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest # only a host environement, actual building happens in a docker image
@@ -569,7 +692,7 @@ jobs:
             windows,
         ]
         include:
-          - name: linux-x86_64 
+          - name: linux-x86_64
             os: ubuntu-22.04
             artifact-job: build-linux
             artifact-output: artifact_linux
@@ -589,7 +712,7 @@ jobs:
         persist-credentials: false
      # Only needed for QT, in theory could use qt that's sourced in other way.
      # But that introduces risk of problems caused by incompatibility between the two versions.
-    - name: Cutter deps 
+    - name: Cutter deps
       shell: bash
       run: |
         echo "PACKAGE_NAME=${{needs[matrix.artifact-job].outputs[matrix.artifact-output] || 'bad_id'}}" >> $GITHUB_ENV
@@ -637,9 +760,9 @@ jobs:
       shell: cmd
       run: |
         7z.exe x %PACKAGE_NAME%
-        ren %PACKAGE_NAME:~0,-4% cutter
-        dir
-        cd sample-cpp
-        mkdir build
-        cmake -B build -DCMAKE_PREFIX_PATH="%CD%/../cutter;%CD%/../cutter-deps/qt"
-        cmake --build build
+         ren %PACKAGE_NAME:~0,-4% cutter
+         dir
+         cd sample-cpp
+         mkdir build
+         cmake -B build -DCMAKE_PREFIX_PATH="%CD%/../cutter;%CD%/../cutter-deps/qt"
+         cmake --build build
